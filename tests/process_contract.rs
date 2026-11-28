@@ -170,7 +170,7 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
-BEG_TEST_CLAUDE=1 exec '{test_binary}' --exact fixture_claude --ignored --nocapture 3>&1 > claude-fixture.log 2>&1
+BEG_TEST_CLAUDE=1 exec '{test_binary}' --exact fixture_claude --ignored --nocapture 3>&1 >> claude-fixture.log 2>&1
 "#
         ),
     )
@@ -179,9 +179,17 @@ BEG_TEST_CLAUDE=1 exec '{test_binary}' --exact fixture_claude --ignored --nocapt
     let mut command = run.command();
     command
         .env("BEG_BACKEND", backend)
+        .env("BEG_TRACE", run.root.path().join("trace.log"))
+        .env("BEG_DEBUG", "1")
         .env("PATH", run.root.path())
         .env_remove("BEG_CODEX");
     command
+}
+
+fn claude_fixture_log(run: &TestRun) -> String {
+    ["claude-fixture.log", "trace.log"]
+        .map(|file| fs::read_to_string(run.root.path().join(file)).unwrap_or_default())
+        .join("\n")
 }
 
 #[test]
@@ -193,15 +201,14 @@ fn claude_streams_script_bytes_and_returns_the_script_status() {
     let output = run_input(
         claude_command(&run, "claude")
             .env("BEG_TRACE", &trace)
-            .env("BEG_DEBUG", "1")
             .arg("two words"),
         data,
     );
     assert_eq!(
         output.status.code(),
         Some(7),
-        "{output:?}\n{:?}",
-        fs::read_to_string(run.root.path().join("claude-fixture.log"))
+        "{output:?}\n{}",
+        claude_fixture_log(&run)
     );
     assert_eq!(output.stdout, data);
     assert_eq!(output.stderr, b"two words");
@@ -222,8 +229,8 @@ fn automatic_backend_uses_claude_when_codex_needs_authentication() {
     assert_eq!(
         output.status.code(),
         Some(7),
-        "{output:?}\n{:?}",
-        fs::read_to_string(run.root.path().join("claude-fixture.log"))
+        "{output:?}\n{}",
+        claude_fixture_log(&run)
     );
     assert_eq!(output.stdout, b"input\n");
     assert_eq!(output.stderr, b"fallback");
@@ -246,8 +253,8 @@ fn automatic_backend_uses_claude_when_codex_config_cannot_load() {
     assert_eq!(
         output.status.code(),
         Some(7),
-        "{output:?}\n{:?}",
-        fs::read_to_string(run.root.path().join("claude-fixture.log"))
+        "{output:?}\n{}",
+        claude_fixture_log(&run)
     );
     assert_eq!(output.stdout, b"input\n");
     assert_eq!(output.stderr, b"fallback");
@@ -264,8 +271,8 @@ fn automatic_backend_replays_a_claude_filter_before_starting_an_agent() {
     assert_eq!(
         first.status.code(),
         Some(7),
-        "{first:?}\n{:?}",
-        fs::read_to_string(run.root.path().join("claude-fixture.log"))
+        "{first:?}\n{}",
+        claude_fixture_log(&run)
     );
     assert_eq!(first.stdout, data);
     assert_eq!(first.stderr, [0, 255]);
@@ -292,6 +299,8 @@ fn fixture_claude() {
     if env::var_os("BEG_TEST_CLAUDE").is_none() {
         return;
     }
+    let preparing = env::var_os("BEG_CLAUDE_FIXTURE_PREPARE").is_some();
+    eprintln!("Claude fixture started (preparing: {preparing})");
     let config: Value =
         serde_json::from_str(&env::var("BEG_CLAUDE_FIXTURE_CONFIG").unwrap()).unwrap();
     let server = &config["mcpServers"]["beg"];
@@ -312,6 +321,7 @@ fn fixture_claude() {
     let mut id = 0;
     let mut request = |method: &str, params: Value| {
         id += 1;
+        eprintln!("MCP request {id} {method} {}", params["name"]);
         writeln!(
             input,
             "{}",
@@ -320,6 +330,7 @@ fn fixture_claude() {
         .unwrap();
         let mut line = String::new();
         replies.read_line(&mut line).unwrap();
+        eprintln!("MCP reply {id}");
         let message: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(message["id"], id);
         message["result"].clone()
@@ -350,7 +361,7 @@ fn fixture_claude() {
         assert_eq!(result["isError"], false, "{result}");
         serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap()
     };
-    if env::var_os("BEG_CLAUDE_FIXTURE_PREPARE").is_some() {
+    if preparing {
         assert_eq!(tools["tools"].as_array().unwrap().len(), 1);
         assert_eq!(tools["tools"][0]["name"], "publish_filter");
         if script.trim() == FILTER_SCRIPT {
