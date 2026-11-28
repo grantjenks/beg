@@ -33,7 +33,6 @@ jobs:
           - runner: macos-15
             target: aarch64-apple-darwin
     env:
-      CARGO_BUILD_JOBS: 2
       CARGO_PROFILE_RELEASE_STRIP: symbols
     steps:
       - uses: actions/checkout@v7.0.1
@@ -53,6 +52,8 @@ jobs:
       - name: Install matching code-mode host
         run: ./tools/install-code-mode-host.sh target/release
       - name: Test optimized build
+        env:
+          CARGO_BUILD_JOBS: ${{ runner.os == 'Linux' && '4' || '2' }}
         run: cargo test --release --locked -- --include-ignored --test-threads=2
       - name: Package and smoke-test release archive
         env:

@@ -1,3 +1,6 @@
+// Match the embedded Codex app server's limit for nested request futures.
+#![recursion_limit = "256"]
+
 mod backend;
 mod cache;
 mod cli;
