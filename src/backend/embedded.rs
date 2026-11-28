@@ -119,9 +119,20 @@ async fn start_client(settings: &CodexSettings) -> Result<InProcessAppServerClie
     #[cfg(target_os = "linux")]
     let codex_linux_sandbox_exe = {
         let alias = settings.scratch.path().join(super::LINUX_SANDBOX_ARG0);
-        std::os::unix::fs::symlink(&codex_self_exe, &alias).map_err(|error| {
-            Failure::host(format!("cannot create the Codex sandbox alias: {error}"))
-        })?;
+        match std::os::unix::fs::symlink(&codex_self_exe, &alias) {
+            Ok(()) => {}
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AlreadyExists
+                    && std::fs::read_link(&alias).is_ok_and(|target| target == codex_self_exe) =>
+            {
+                // Preparation and execution use the same private directory.
+            }
+            Err(error) => {
+                return Err(Failure::host(format!(
+                    "cannot create the Codex sandbox alias: {error}"
+                )));
+            }
+        }
         Some(alias)
     };
     #[cfg(not(target_os = "linux"))]
