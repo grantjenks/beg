@@ -4,7 +4,7 @@ use crate::process::{Event, TICK};
 use crate::unix::{Group, Signal};
 use serde_json::{Value, json};
 use std::env;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -315,13 +315,15 @@ fn start_worker(name: &str, work: impl FnOnce() + Send + 'static) -> Result<(), 
 
 fn start_writer(
     name: &str,
-    mut output: impl Write + Send + 'static,
+    output: impl Write + Send + 'static,
     pending: Receiver<Value>,
 ) -> Result<(), Failure> {
     start_worker(name, move || {
+        let mut output = BufWriter::new(output);
         for frame in pending {
             if serde_json::to_writer(&mut output, &frame).is_err()
                 || output.write_all(b"\n").is_err()
+                || output.flush().is_err()
             {
                 break;
             }
@@ -484,9 +486,23 @@ pub(super) fn bridge(socket: &Path) -> io::Result<()> {
     thread::Builder::new()
         .name("beg-mcp-input".into())
         .spawn(move || {
-            let _ = io::copy(&mut io::stdin().lock(), &mut outgoing);
+            let _ = forward(&mut io::stdin().lock(), &mut outgoing);
             let _ = outgoing.shutdown(Shutdown::Write);
         })?;
-    io::copy(&mut &connection, &mut io::stdout().lock())?;
-    Ok(())
+    forward(&mut &connection, &mut io::stdout().lock())
+}
+
+fn forward(input: &mut impl Read, output: &mut impl Write) -> io::Result<()> {
+    let mut buffer = [0; 16 * 1024];
+    loop {
+        match input.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(count) => {
+                output.write_all(&buffer[..count])?;
+                output.flush()?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
 }
