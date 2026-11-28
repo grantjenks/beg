@@ -27,6 +27,7 @@ fn beg(cwd: &Path) -> Command {
         .env("XDG_CACHE_HOME", cwd.join("cache"))
         .env("PATH", cwd)
         .env_remove("BEG_CODEX")
+        .env_remove("BEG_BACKEND")
         .env("BEG_CODEX_HOME", home)
         .env_remove("BEG_DEBUG")
         .env_remove("BEG_TRACE")

@@ -1,6 +1,7 @@
 # beg
 
-`beg` is a Unix interpreter for scripts written in English.
+`beg` is an [Apache-2.0 licensed][license] Unix interpreter for scripts
+written in English.
 
 How would you find the ten most common words in a file? Jon Bentley put
 a version of that question to Donald Knuth for *Programming Pearls* in
@@ -59,23 +60,26 @@ the counts, and check `$?` from the shell.
 
 - English scripts with a `#!/usr/bin/env beg` shebang.
 - Unix arguments, byte streams, exit statuses, and signals.
-- Embedded Codex with its native tools and access to the program's streams.
+- Embedded Codex and support for the Claude Code CLI.
 - Prepared filters that run locally and replay results for matching inputs.
 - JSON Lines traces with a local browser viewer.
 
 ## Quickstart
 
-`beg` is a prototype for Linux and macOS. Build and install from a checkout
-with Rust 1.99.1 or newer and a C/C++ toolchain. See the [Tutorial] for the
-matching Codex helper and sign-in.
+`beg` runs on 64-bit Linux and macOS. Download the archive for your
+system from [GitHub Releases][releases]. Extract it and run these
+commands from the extracted directory.
 
 ```sh
-cargo install --path . --locked
+mkdir -p "$HOME/.local/bin"
+install -m 755 beg codex-code-mode-host "$HOME/.local/bin/"
+export PATH="$HOME/.local/bin:$PATH"
 beg --version
 ```
 
-Try the command above with a different limit or pipe in a file. The
-[Examples] guide has more scripts to try after `topwords`.
+Sign in to Codex or Claude Code and try [topwords] with a different limit
+or pipe in a file. See the [Tutorial] for sign-in and building from source.
+The [Examples] guide has more scripts to try.
 
 ## [Documentation]
 
@@ -99,6 +103,8 @@ Try the command above with a different limit or pipe in a file. The
 [pearls]: https://homepages.cwi.nl/~storm/teaching/reader/BentleyEtAl86.pdf
 [mcilroy]: https://homepages.cwi.nl/~storm/teaching/reader/BentleyEtAl86.pdf#page=10
 [topwords]: examples/topwords
+[license]: LICENSE
+[releases]: https://github.com/grantjenks/beg/releases
 [Documentation]: docs/README.md
 [Tutorial]: docs/tutorial.md
 [Examples]: docs/examples.md

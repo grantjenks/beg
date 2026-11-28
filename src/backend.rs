@@ -3,7 +3,7 @@ use crate::process::Event;
 use crate::tools;
 use crate::unix::{Group, Signal};
 use codex_app_server_client::legacy_core::config::find_codex_home;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -22,6 +22,7 @@ use std::thread;
 #[cfg(target_os = "linux")]
 use tempfile::TempDir;
 
+mod claude;
 mod embedded;
 
 pub const VERSION: &str = "0.171.0-alpha.13";
@@ -38,6 +39,19 @@ pub fn dispatch_helpers() {
     let argv0 = args.next().unwrap_or_default();
     let executable = Path::new(&argv0).file_name().and_then(OsStr::to_str);
     let first = args.next();
+    if first.as_deref() == Some(OsStr::new("--beg-claude-mcp")) {
+        let result = args
+            .next()
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "missing beg MCP socket path")
+            })
+            .and_then(|socket| claude::bridge(Path::new(&socket)));
+        if let Err(error) = result {
+            eprintln!("beg: Claude MCP bridge: {error}");
+            std::process::exit(70);
+        }
+        std::process::exit(0);
+    }
     // Dispatch the upstream helper modes without changing PATH or loading a
     // dotenv file for ordinary beg invocations.
     if matches!(
@@ -113,10 +127,85 @@ impl Mode {
             Self::PrepareFilter => FILTER_INSTRUCTIONS,
         }
     }
+
+    fn tools(self) -> Vec<Value> {
+        match self {
+            Self::Run { spawn_allowed } => tools::specifications(spawn_allowed),
+            Self::PrepareFilter => vec![tools::publish_filter()],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider {
+    #[default]
+    Codex,
+    Claude,
+}
+
+impl Provider {
+    pub fn preference() -> Result<&'static [Self], Failure> {
+        match env::var("BEG_BACKEND").as_deref() {
+            Ok("codex") => Ok(&[Self::Codex]),
+            Ok("claude") => Ok(&[Self::Claude]),
+            Ok("auto") | Err(env::VarError::NotPresent) => {
+                if env::var_os("BEG_CODEX").is_some() {
+                    Ok(&[Self::Codex])
+                } else {
+                    Ok(&[Self::Codex, Self::Claude])
+                }
+            }
+            _ => Err(Failure::new(
+                64,
+                "BEG_BACKEND must be auto, codex, or claude",
+            )),
+        }
+    }
+
+    pub fn transport(self) -> &'static str {
+        match self {
+            Self::Codex if env::var_os("BEG_CODEX").is_some() => "codex-app-server",
+            Self::Codex => "codex-embedded",
+            Self::Claude => "claude-cli",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::Claude => "Claude Code",
+        }
+    }
 }
 
 #[derive(Clone)]
-pub struct Settings {
+pub enum Settings {
+    Codex(CodexSettings),
+    Claude(claude::Settings),
+}
+
+impl Settings {
+    pub fn load(provider: Provider, cwd: &Path, debug: bool) -> Result<Self, Failure> {
+        match provider {
+            Provider::Codex => CodexSettings::load(cwd, debug).map(Self::Codex),
+            Provider::Claude => Ok(Self::Claude(claude::Settings {
+                cwd: cwd.to_path_buf(),
+                debug,
+            })),
+        }
+    }
+
+    pub fn provider(&self) -> Provider {
+        match self {
+            Self::Codex(_) => Provider::Codex,
+            Self::Claude(_) => Provider::Claude,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct CodexSettings {
     external_program: Option<OsString>,
     auth_home: PathBuf,
     debug: bool,
@@ -154,7 +243,7 @@ impl ApiKey {
     }
 }
 
-impl Settings {
+impl CodexSettings {
     pub fn load(caller_cwd: &Path, debug: bool) -> Result<Self, Failure> {
         #[cfg(target_os = "linux")]
         let scratch = tempfile::Builder::new()
@@ -176,7 +265,7 @@ impl Settings {
                 directory
             }
             None => find_codex_home()
-                .map_err(|error| Failure::host(format!("cannot locate Codex home: {error}")))?
+                .map_err(|error| Failure::new(69, format!("cannot locate Codex home: {error}")))?
                 .to_path_buf(),
         };
         let external_program = env::var_os("BEG_CODEX").map(|program| {
@@ -249,17 +338,11 @@ impl Settings {
     }
 }
 
-pub fn transport_name() -> &'static str {
-    if env::var_os("BEG_CODEX").is_some() {
-        "codex-app-server"
-    } else {
-        "codex-embedded"
-    }
-}
-
 pub enum Message {
     Ready,
     Frame(Value),
+    ClaudeEvent(Value),
+    ClaudeTool(ToolCall),
     EventsSkipped(usize),
     Failed(Failure),
     Closed(&'static str),
@@ -303,7 +386,7 @@ struct ExternalTransport {
 
 impl ExternalTransport {
     fn start(
-        settings: &Settings,
+        settings: &CodexSettings,
         program: &OsStr,
         events: SyncSender<Event>,
     ) -> Result<Self, Failure> {
@@ -384,7 +467,7 @@ impl ExternalTransport {
 }
 
 impl Transport {
-    fn start(settings: &Settings, events: SyncSender<Event>) -> Result<Self, Failure> {
+    fn start(settings: &CodexSettings, events: SyncSender<Event>) -> Result<Self, Failure> {
         if let Some(program) = &settings.external_program {
             ExternalTransport::start(settings, program, events).map(Self::External)
         } else {
@@ -434,9 +517,9 @@ impl Transport {
     }
 }
 
-pub struct Backend {
+pub struct Codex {
     transport: Transport,
-    settings: Settings,
+    settings: CodexSettings,
     script: Option<String>,
     model: Option<String>,
     mode: Mode,
@@ -447,9 +530,9 @@ pub struct Backend {
     turn: Option<String>,
 }
 
-impl Backend {
+impl Codex {
     pub fn start(
-        settings: Settings,
+        settings: CodexSettings,
         script: String,
         model: Option<String>,
         mode: Mode,
@@ -497,6 +580,9 @@ impl Backend {
             Message::EventsSkipped(_) => return Ok(Update::Ignore),
             Message::Failed(failure) => return Err(failure),
             Message::Closed(reason) => return Err(Failure::host(reason)),
+            Message::ClaudeEvent(_) | Message::ClaudeTool(_) => {
+                return Err(Failure::host("unexpected Claude message on Codex backend"));
+            }
         };
         match (frame.get("id"), frame.get("method")) {
             (Some(id), Some(method)) if id.is_string() || id.as_i64().is_some() => {
@@ -585,16 +671,12 @@ impl Backend {
                         "Codex needs authentication; configure BEG_CODEX_HOME or an API key",
                     ));
                 }
-                let dynamic_tools = match self.mode {
-                    Mode::Run { spawn_allowed } => tools::specifications(spawn_allowed),
-                    Mode::PrepareFilter => vec![tools::publish_filter()],
-                };
                 let mut params = json!({
                     "model": self.model,
                     "approvalPolicy": "never",
                     "ephemeral": true,
                     "developerInstructions": self.developer_instructions,
-                    "dynamicTools": dynamic_tools,
+                    "dynamicTools": self.mode.tools(),
                 });
                 if matches!(self.mode, Mode::PrepareFilter) {
                     params["environments"] = json!([]);
@@ -760,6 +842,79 @@ impl Backend {
 
     pub fn stopped(&self) -> bool {
         self.transport.stopped()
+    }
+}
+
+pub enum Backend {
+    Codex(Codex),
+    Claude(claude::Claude),
+}
+
+impl Backend {
+    pub fn start(
+        settings: Settings,
+        script: String,
+        model: Option<String>,
+        mode: Mode,
+        events: SyncSender<Event>,
+    ) -> Result<Self, Failure> {
+        match settings {
+            Settings::Codex(settings) => {
+                Codex::start(settings, script, model, mode, events).map(Self::Codex)
+            }
+            Settings::Claude(settings) => {
+                claude::Claude::start(settings, script, model, mode, events).map(Self::Claude)
+            }
+        }
+    }
+
+    pub fn message(&mut self, message: Message) -> Result<Update, Failure> {
+        match self {
+            Self::Codex(backend) => backend.message(message),
+            Self::Claude(backend) => backend.message(message),
+        }
+    }
+
+    pub fn reply(&self, id: Value, success: bool, body: Value) -> Result<(), Failure> {
+        match self {
+            Self::Codex(backend) => backend.reply(id, success, body),
+            Self::Claude(backend) => backend.reply(id, success, body),
+        }
+    }
+
+    pub fn steer_for_signal(&self, signal: Signal) {
+        match self {
+            Self::Codex(backend) => backend.steer_for_signal(signal),
+            Self::Claude(backend) => backend.steer_for_signal(signal),
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        match self {
+            Self::Codex(backend) => backend.shutdown(),
+            Self::Claude(backend) => backend.shutdown(),
+        }
+    }
+
+    pub fn force_stop(&mut self) {
+        match self {
+            Self::Codex(backend) => backend.force_stop(),
+            Self::Claude(backend) => backend.force_stop(),
+        }
+    }
+
+    pub fn reap(&mut self) -> Result<(), Failure> {
+        match self {
+            Self::Codex(backend) => backend.reap(),
+            Self::Claude(backend) => backend.reap(),
+        }
+    }
+
+    pub fn stopped(&self) -> bool {
+        match self {
+            Self::Codex(backend) => backend.stopped(),
+            Self::Claude(backend) => backend.stopped(),
+        }
     }
 }
 

@@ -119,6 +119,7 @@ impl Trace {
             return;
         }
         match message {
+            Message::ClaudeEvent(frame) => self.record("claude_event", frame.clone()),
             Message::Frame(frame) if frame["method"].is_string() => {
                 self.record("codex_event", frame.clone());
             }

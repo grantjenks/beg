@@ -35,7 +35,7 @@ own ordering. Data already written is visible to the reader even if the
 run fails later. To replace a file only after success, write a temporary
 file and rename it when ready.
 
-A debug trace can include Codex messages and captured native tool
+A debug trace can include backend messages and captured native tool
 output. Explicit writes and connected child descriptors carry the
 program's output. Interpreter errors go to stderr with a `beg:` prefix.
 [Tracing][tracing]
@@ -47,9 +47,9 @@ lists the names available through the `env_get` process tool. A prepared
 filter can read any variable through `io.env()`. Each invocation supplies
 the current values. [Caching][caching]
 
-Native Codex commands run under the configured Codex sandbox and return
-captured output to Codex. `BEG_EXEC=inherit` also makes the direct child
-tool available. A direct child inherits the caller's permissions and can
+Native commands use the backend's configured permissions and return
+captured output to the backend. `BEG_EXEC=inherit` also makes the direct
+child tool available. A direct child inherits the caller's permissions and can
 inherit its environment. The script can connect the child's stdin,
 stdout, and stderr to its own descriptors. Unbound child streams use
 `/dev/null`.
@@ -66,16 +66,15 @@ a filter, choose what a caller should see for success, an empty result,
 and an error. For example, [findlines][findlines] uses `0` for a match,
 `1` for no match, and `2` for invalid arguments or an input error.
 
-The live agent commits a status through `process_exit`. Codex is
-instructed to choose `0` on success when the script gives no convention.
-If the turn finishes without committing a status, `beg` reports
-`Codex finished without calling process_exit` and exits `70`.
+The live agent commits a status through `process_exit`. It chooses
+`0` on success when the script gives no convention. If the turn
+finishes without committing a status, `beg` exits `70`.
 
 | Status | Interpreter condition |
 | --- | --- |
 | `64` | Invalid invocation or configuration value. |
 | `66` | Script source could not be read or decoded. |
-| `69` | Authentication or model service failure. |
+| `69` | Backend unavailable, including authentication or model service failure. |
 | `70` | Host or backend failure, including a missing terminal result. |
 | `124` | Invocation deadline expired. |
 

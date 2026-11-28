@@ -1,8 +1,8 @@
 # Implementation Details
 
-`beg` keeps the Unix process in Rust and asks Codex to work out what
-the script requires. Rust owns the file descriptors, native argument
-values, child lifetimes, and final status. This lets us test those
+`beg` keeps the Unix process in Rust and asks Codex or Claude Code to
+work out what the script requires. Rust owns the file descriptors,
+native argument values, child lifetimes, and final status. This lets us test those
 parts with real pipes even when the backend is a fixture.
 [Development and Support][development]
 
@@ -28,6 +28,15 @@ filesystem helpers. On Linux it also dispatches the Codex sandbox
 helper. The local filter runner uses the separate
 `codex-code-mode-host` executable. [Installation][installation]
 
+## Running Claude Code
+
+The Claude backend starts the installed `claude` in print mode. It sends
+the description and reads JSON events over private pipes. A local MCP
+server forwards process tool calls to the same Rust supervisor that
+serves Codex. Claude's native tools use its configured permissions.
+Filter preparation exposes just the tool for publishing a program.
+[Claude Code programmatic mode][claude-print]
+
 ## The Rust host
 
 | Module | Responsibility |
@@ -35,7 +44,7 @@ helper. The local filter runner uses the separate
 | `cli` | Parse interpreter options and preserve separate script arguments. |
 | `process` | Load the script, service tool calls, handle deadlines and signals, and reap children. |
 | `streams` and `unix` | Manage descriptors and preserve native process behavior. |
-| `backend` | Start Codex, route requests and events, and cancel the turn on shutdown. |
+| `backend` | Start Codex or Claude Code, route requests and events, and stop the turn on shutdown. |
 | `policy` | Check which environment lookups and direct subprocesses `beg` permits. |
 | `filter` and `cache` | Prepare, validate, run, and reuse local filters and their results. |
 | `trace` | Write trace records and open the browser viewer. |
@@ -99,3 +108,4 @@ interface with byte arrays and `io.env`, `io.read`, and `io.write`.
 [shebang]: https://til.simonwillison.net/llms/llm-shebang
 [airun]: https://github.com/andisearch/airun
 [pearls]: https://www.cs.tufts.edu/~nr/cs257/archive/don-knuth/pearls-2.pdf
+[claude-print]: https://code.claude.com/docs/en/headless

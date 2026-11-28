@@ -1,4 +1,5 @@
-use crate::{backend, cli};
+use crate::backend::{self, Provider};
+use crate::cli;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -98,12 +99,16 @@ impl Script {
         Ok(())
     }
 
-    fn program_key(&self, model: Option<&str>) -> String {
+    fn program_key(&self, provider: Provider, model: Option<&str>) -> String {
         let mut hash = Sha256::new();
         hash_part(&mut hash, self.digest.as_bytes());
         hash_part(&mut hash, RUNNER.as_bytes());
         hash_part(&mut hash, &PREPARATION_VERSION.to_be_bytes());
-        hash_part(&mut hash, backend::REVISION.as_bytes());
+        let revision = match provider {
+            Provider::Codex => backend::REVISION,
+            Provider::Claude => "claude-cli-v1",
+        };
+        hash_part(&mut hash, revision.as_bytes());
         hash_part(&mut hash, backend::FILTER_INSTRUCTIONS.as_bytes());
         hash_part(&mut hash, model.unwrap_or_default().as_bytes());
         format!("{:x}", hash.finalize())
@@ -161,11 +166,21 @@ pub enum StdinMode {
 
 #[derive(Deserialize, Serialize)]
 struct Build {
-    model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backend: Option<Provider>,
 }
 
 impl Storage {
-    pub fn new(script: &Script, code: String, stdin: StdinMode, model: Option<String>) -> Self {
+    pub fn new(
+        script: &Script,
+        code: String,
+        stdin: StdinMode,
+        model: Option<String>,
+        provider: Provider,
+    ) -> Self {
+        let backend = (provider == Provider::Claude).then_some(provider);
         Self {
             format_version: FORMAT_VERSION,
             source: Source {
@@ -177,7 +192,7 @@ impl Storage {
                 stdin,
                 code,
             },
-            build: model.map(|model| Build { model }),
+            build: (model.is_some() || backend.is_some()).then_some(Build { model, backend }),
         }
     }
 
@@ -202,7 +217,14 @@ impl Storage {
     }
 
     pub fn model(&self) -> Option<&str> {
-        self.build.as_ref().map(|build| build.model.as_str())
+        self.build.as_ref().and_then(|build| build.model.as_deref())
+    }
+
+    pub fn provider(&self) -> Provider {
+        self.build
+            .as_ref()
+            .and_then(|build| build.backend)
+            .unwrap_or_default()
     }
 
     pub fn result_key(&self, argv: &[OsString], stdin: Option<&[u8; 32]>) -> String {
@@ -296,8 +318,13 @@ impl Cache {
         Ok(Self(version))
     }
 
-    pub fn program(&self, script: &Script, model: Option<&str>) -> Option<ProgramEntry> {
-        let key = script.program_key(model);
+    pub fn program(
+        &self,
+        script: &Script,
+        provider: Provider,
+        model: Option<&str>,
+    ) -> Option<ProgramEntry> {
+        let key = script.program_key(provider, model);
         let bytes = self.read("program", &key, MAX_CODE * 8)?;
         match serde_json::from_slice::<Option<Storage>>(&bytes).ok()? {
             Some(storage) if storage.compatible(script, model) => {
@@ -315,11 +342,20 @@ impl Cache {
         storage: &Storage,
     ) -> io::Result<()> {
         let bytes = serde_json::to_vec(storage).map_err(io::Error::other)?;
-        self.write("program", &script.program_key(model), &bytes)
+        self.write(
+            "program",
+            &script.program_key(storage.provider(), model),
+            &bytes,
+        )
     }
 
-    pub fn put_declined(&self, script: &Script, model: Option<&str>) -> io::Result<()> {
-        self.write("program", &script.program_key(model), b"null")
+    pub fn put_declined(
+        &self,
+        script: &Script,
+        provider: Provider,
+        model: Option<&str>,
+    ) -> io::Result<()> {
+        self.write("program", &script.program_key(provider, model), b"null")
     }
 
     pub fn result(&self, key: &str, environment: &Environment) -> Option<ResultEntry> {

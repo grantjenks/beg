@@ -334,7 +334,7 @@
       replayed_result: "Replay cached result",
       streaming_input: "Stream input to filter",
       preparation_declined: "No filter published",
-      cached_decline: "Use live Codex",
+      cached_decline: "Skip filter preparation",
       preparation_failed: "Filter preparation failed",
       program_rejected: "Filter rejected",
       runner_unavailable: "Filter runner unavailable",
@@ -395,6 +395,13 @@
       };
     }
 
+    const begMcpPrefix = "mcp__beg__";
+
+    function claudeBlocks(record) {
+      const blocks = record.event === "claude_event" && record.detail?.message?.content;
+      return Array.isArray(blocks) ? blocks.filter((block) => block && typeof block === "object") : [];
+    }
+
     function describe(record) {
       const d = object(record.detail);
       const method = typeof d.method === "string" ? d.method : "";
@@ -404,6 +411,17 @@
         ({ lane, title: String(title), summary: String(summary), key, mark });
       switch (record.event) {
         case "start": return row("session", "Run started", d.backend || "");
+        case "backend_selected": return row("session", "Backend selected", d.backend || "");
+        case "backend_unavailable": return row("session", "Backend unavailable", [d.backend, d.reason].filter(Boolean).join(" · "));
+        case "claude_event": {
+          const blocks = claudeBlocks(record);
+          const tools = blocks.filter((block) => block.type === "tool_use").map((block) => block.name);
+          if (tools.length) return row("tools", "Claude tool call", tools.join(", "));
+          if (blocks.some((block) => block.type === "tool_result")) return row("tools", "Claude tool result");
+          if (d.type === "assistant") return row("model", "Claude message", blocks.filter((block) => block.type === "text").map((block) => block.text).join(" "));
+          if (d.type === "diagnostic") return row("session", "Claude diagnostic", d.text || "", false);
+          return row("session", "Claude " + (d.type || "event"), d.subtype || "", d.type === "result" || d.subtype === "init");
+        }
         case "finish": return row("session", "Run finished", status(d).text);
         case "model": return row("session", "Model selected", d.id || "");
         case "cache": return row("tools", cacheTitles[d.action] || "Cache event", d.reason || d.model || "");
@@ -459,7 +477,10 @@
       const codeCalls = new Map();
       const activeCode = new Map();
       const seenCommands = new Set();
-      const hasDetailedTools = run.events.some((entry) => entry.record.detail?.method === "item/tool/call");
+      const claudeCalls = new Map();
+      const hasDetailedTools = run.events.some(({ record }) => record.detail?.method === "item/tool/call"
+        || claudeBlocks(record).some((block) => block.type === "tool_use"
+          && typeof block.name === "string" && block.name.startsWith(begMcpPrefix)));
 
       function addTool(step, params, id) {
         const active = activeCode.get(callKey(params));
@@ -478,6 +499,19 @@
         const item = object(params.item);
         if (entry.record.event === "cache" && cacheSteps.has(entry.record.detail?.action)) {
           steps.push({ kind: "cache", entry });
+        } else if (entry.record.event === "claude_event") {
+          for (const block of claudeBlocks(entry.record)) {
+            if (block.type === "tool_use" && typeof block.name === "string") {
+              const begTool = block.name.startsWith(begMcpPrefix);
+              const name = begTool ? block.name.slice(begMcpPrefix.length) : block.name;
+              const step = { kind: "tool", entry, name, args: block.input, source: begTool ? "beg tool" : "Claude Code" };
+              steps.push(step);
+              if (block.id) claudeCalls.set(block.id, step);
+            } else if (block.type === "tool_result") {
+              const step = claudeCalls.get(block.tool_use_id);
+              if (step) step.claudeResult = block;
+            }
+          }
         } else if (method === RAW_ITEM_METHOD && codeModeCall(item)) {
           const step = { kind: "code", entry, item, tools: [], output: [], result: null };
           steps.push(step);
@@ -555,9 +589,12 @@
         const acceptedExit = run.events.findLast((entry) => entry.record.event === "tool"
           && entry.record.detail?.name === "process_exit" && entry.record.detail?.accepted);
         if (exit?.record.detail?.kind === "exit" && acceptedExit) {
+          const code = exit.record.detail.code;
           run.exitRequest = run.events.findLast((entry) => entry.line < acceptedExit.line
-            && entry.record.detail?.method === "item/tool/call" && paramsFor(entry).tool === "process_exit"
-            && decodeJson(paramsFor(entry).arguments)?.code === exit.record.detail.code);
+            && ((entry.record.detail?.method === "item/tool/call" && paramsFor(entry).tool === "process_exit"
+              && decodeJson(paramsFor(entry).arguments)?.code === code)
+            || claudeBlocks(entry.record).some((block) => block.type === "tool_use"
+              && block.name === begMcpPrefix + "process_exit" && block.input?.code === code)));
         }
         run.steps = executionSteps(run);
       }
@@ -608,10 +645,12 @@
       const start = findEvent(run, "start");
       const selectedModel = findEvent(run, "model").id;
       const model = selectedModel || start.model;
-      const local = run.steps.some((step) => step.kind === "cache") && !selectedModel;
+      const local = run.steps.some((step) => step.kind === "cache"
+        && ["ran_program", "replayed_result", "program_embedded"].includes(step.entry.record.detail.action));
       const finish = run.events.findLast((entry) => entry.record.event === "finish");
       const end = status(finish?.record.detail);
-      byId("run-meta").textContent = [model, "PID " + run.pid, local ? "Local filter" : start.backend].filter(Boolean).join("  ·  ");
+      const backend = findEvent(run, "backend_selected").backend || start.backend;
+      byId("run-meta").textContent = [model, "PID " + run.pid, local ? "Local filter" : backend].filter(Boolean).join("  ·  ");
       byId("status").textContent = end.text;
       byId("status").className = "status " + end.style;
       const total = findEvent(run, "token_usage").total_tokens;
@@ -864,6 +903,10 @@
     }
 
     function toolResult(step) {
+      if (step.claudeResult) {
+        const { content, is_error } = step.claudeResult;
+        return { contentItems: content, success: !is_error };
+      }
       return object(paramsFor(step.result).item);
     }
 
@@ -876,7 +919,7 @@
 
     function stepExit(step) {
       const tools = step.kind === "code" ? step.tools : [step];
-      return tools.some((tool) => tool.entry === state.run.exitRequest)
+      return tools.some((tool) => tool.name === "process_exit" && tool.entry === state.run.exitRequest)
         ? status(findEvent(state.run, "finish")) : null;
     }
 
@@ -906,7 +949,8 @@
           : completed.success === false ? stepLabel("Failed", "failure")
           : accepted === true ? stepLabel("Accepted", "success")
           : accepted === false ? stepLabel("Rejected", "failure") : stepLabel("Call recorded"));
-        return { name: step.name, source: "beg tool", end, summary: toolSummary(step) };
+        const summary = toolSummary(step) || step.args?.command || step.args?.file_path || "";
+        return { name: step.name, source: step.source || "beg tool", end, summary };
       }
       if (step.kind === "command") {
         const result = step.result ? toolResult(step) : step.item;
@@ -968,8 +1012,8 @@
         list.append(button);
       }
       if (!run.steps.length) list.append(element("p", "list-note", "No execution steps were recorded. View Events for the trace records."));
-      if (!run.events.some((entry) => entry.record.event === "codex_event") && !run.steps.some((step) => step.kind === "cache")) {
-        list.append(element("p", "list-note", "Summary trace. Set BEG_DEBUG=1 to capture generated code and tool results."));
+      if (!run.events.some((entry) => ["codex_event", "claude_event"].includes(entry.record.event)) && !run.steps.some((step) => step.kind === "cache")) {
+        list.append(element("p", "list-note", "Summary trace. Set BEG_DEBUG=1 to capture backend events."));
       }
       if (findEvent(run, "start").child_execution === "deny") {
         list.append(element("p", "list-note", "Direct child I/O was disabled for this run."));

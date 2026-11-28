@@ -2,29 +2,51 @@
 
 ## Installation
 
-`beg` builds on Linux and macOS with Rust 1.99.1 or newer and a C/C++
-toolchain. From a checkout, install it with Cargo.
+### GitHub Releases
+
+Each archive has two executables, `beg` and `codex-code-mode-host`.
+Install the two together in a directory on `PATH`. For example, on an
+Apple Silicon Mac, download `beg-0.1.0-aarch64-apple-darwin.tar.gz` from
+[GitHub Releases][releases] and run the following commands.
 
 ```sh
-cargo install --path . --locked
+tar -xzf beg-0.1.0-aarch64-apple-darwin.tar.gz
+cd beg-0.1.0-aarch64-apple-darwin
+mkdir -p "$HOME/.local/bin"
+install -m 755 beg codex-code-mode-host "$HOME/.local/bin/"
+export PATH="$HOME/.local/bin:$PATH"
 beg --version
 ```
 
-Cargo installs `beg` in its bin directory, usually `$HOME/.cargo/bin`.
-Make sure that directory is on `PATH`. To use a build from the checkout,
-add the build directory to `PATH` instead.
+On Linux, install Bubblewrap for sandboxed Codex commands. The Linux
+release archives are built on Ubuntu 22.04.
+
+### Get the Code
+
+Clone the repository and build with Rust 1.99.1 or newer and a C/C++
+toolchain. On Linux, install the `libcap` headers and `pkg-config`.
+
+```sh
+git clone https://github.com/grantjenks/beg.git
+cd beg
+cargo install --path . --locked --root "$HOME/.local"
+./tools/install-code-mode-host.sh "$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$PATH"
+beg --version
+```
+
+The helper install script checks the archive for the pinned Codex release
+and installs the executable as `codex-code-mode-host`. Prepared filters
+use this helper, as do models that require Codex Code Mode.
+[Codex release assets][release-assets]
+
+You can also run a build from the checkout.
 
 ```sh
 cargo build --locked
+./tools/install-code-mode-host.sh target/debug
 export PATH="$PWD/target/debug:$PATH"
 ```
-
-On Linux, install Bubblewrap for sandboxed Codex commands. `beg` embeds
-Codex `0.171.0-alpha.13` at commit `581161ab`. Download the
-`codex-code-mode-host-<target>.tar.gz` archive for your OS and architecture
-from that release. Put the extracted `codex-code-mode-host` beside the
-`beg` executable. Prepared filters use this helper, as do models that
-require Codex Code Mode. [Codex release assets][release-assets]
 
 ## Sign in
 
@@ -42,6 +64,23 @@ You can also supply a `CODEX_API_KEY` or `OPENAI_API_KEY` in the
 environment. Sign in before running a script. `beg` runs Codex
 noninteractively, so stdin is available for the script. The
 [Command Line Reference][cli] lists the configuration variables.
+
+## Use Claude Code
+
+`beg` can also start an installed `claude` from `PATH`. Use Claude Code
+2.1.259 or later for noninteractive permission handling. Claude handles
+its own authentication. For API access, set `ANTHROPIC_API_KEY` before
+running the script. [Claude Code authentication][claude-auth]
+
+```sh
+printf 'other\ntwo words here' | BEG_BACKEND=claude ./examples/findlines 'two words'
+```
+
+Automatic selection tries a compatible embedded program, a cached
+program, and then Codex. If Codex needs a login or can't load its
+configuration, `beg` tries Claude Code. Use `BEG_BACKEND=codex` or
+`BEG_BACKEND=claude` to choose which backend handles uncached work.
+[Command Line Reference][cli]
 
 ## Your first script
 
@@ -97,7 +136,7 @@ redirection the same way in either form.
 BEG_EXEC=inherit beg --timeout 60s topwords 10 < book.txt > counts.tsv
 ```
 
-On the first run, Codex can prepare a word counter. With a prepared program
+On the first run, the backend can prepare a word counter. With a prepared program
 available, subsequent runs can count new input locally. An identical run can
 reuse the earlier output and exit status. Use a fresh trace to see which
 path a run took. [Caching][caching] · [Tracing][tracing]
@@ -105,9 +144,11 @@ path a run took. [Caching][caching] · [Tracing][tracing]
 Try [Examples][examples] for scripts that work with files, a request
 environment, and long-running commands.
 
+[releases]: https://github.com/grantjenks/beg/releases
 [release-assets]: https://github.com/openai/codex/releases/expanded_assets/rust-v0.171.0-alpha.13
 [cli]: cli.md
 [process]: process.md
 [caching]: caching.md
 [tracing]: tracing.md
 [examples]: examples.md
+[claude-auth]: https://code.claude.com/docs/en/authentication

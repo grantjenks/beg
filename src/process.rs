@@ -1,4 +1,4 @@
-use crate::backend::{self, Backend, ToolCall};
+use crate::backend::{self, Backend, Provider, ToolCall, Update};
 use crate::cache::Script;
 use crate::cli::Invocation;
 use crate::filter;
@@ -145,7 +145,7 @@ fn start(invocation: Invocation, started: Instant, signals: Signals) -> Result<S
     trace.record(
         "start",
         json!({
-            "backend": backend::transport_name(),
+            "backend": invocation.providers[0].transport(),
             "codex_version": backend::VERSION,
             "codex_revision": backend::REVISION,
             "model": invocation.model,
@@ -168,33 +168,72 @@ fn start(invocation: Invocation, started: Instant, signals: Signals) -> Result<S
     let filter = filter::Run {
         script: &script,
         metadata: &metadata,
-        cwd: &cwd,
         invocation: &invocation,
         signals: &signals,
         deadline,
     };
-    match filter.attempt(&streams, &mut trace) {
-        Ok(None) => {}
-        Ok(Some(end)) | Err(end) => return Err(finish_invocation(end, &streams, &mut trace)),
-    }
-    let settings = match load_backend_settings(&cwd, debug, &signals, deadline) {
-        Ok(settings) => settings,
+    let local = match filter.open(&mut trace) {
+        Ok(local) => local,
         Err(end) => return Err(finish_invocation(end, &streams, &mut trace)),
     };
-    let (send_events, events) = mpsc::sync_channel(EVENT_CHANNEL_CAPACITY);
-    let backend = match Backend::start(
-        settings,
-        script.description().into(),
-        invocation.model,
-        backend::Mode::Run {
-            spawn_allowed: policy.spawn,
-        },
-        send_events.clone(),
-    ) {
-        Ok(backend) => backend,
-        Err(failure) => {
-            return Err(finish_invocation(failure.into(), &streams, &mut trace));
+    if let Some(local) = &local {
+        match filter.cached(local, &streams, &mut trace) {
+            Ok(None) => {}
+            Ok(Some(end)) | Err(end) => return Err(finish_invocation(end, &streams, &mut trace)),
         }
+    }
+    let automatic = invocation.providers.len() > 1;
+    let mut unavailable = Vec::new();
+    let mut chosen = None;
+    for &provider in invocation.providers {
+        let attempt = (|| -> Result<_, End> {
+            let settings = load_backend_settings(provider, &cwd, debug, &signals, deadline)?;
+            if let Some(local) = &local
+                && let Some(end) = filter.attempt(local, &settings, &streams, &mut trace)?
+            {
+                return Err(end);
+            }
+            let (send_events, events) = mpsc::sync_channel(EVENT_CHANNEL_CAPACITY);
+            let mut backend = Backend::start(
+                settings,
+                script.description().into(),
+                invocation.model.clone(),
+                backend::Mode::Run {
+                    spawn_allowed: policy.spawn,
+                },
+                send_events.clone(),
+            )?;
+            if automatic
+                && provider == Provider::Codex
+                && let Err(end) =
+                    wait_for_codex(&mut backend, &events, &signals, deadline, &mut trace)
+            {
+                stop_backend(&mut backend, &events, &mut trace);
+                return Err(end);
+            }
+            Ok((backend, events, send_events))
+        })();
+        match attempt {
+            Ok(live) => {
+                trace.record("backend_selected", json!({"backend": provider.transport()}));
+                chosen = Some(live);
+                break;
+            }
+            Err(End::Failed(error)) if automatic && error.code == 69 => {
+                trace.record(
+                    "backend_unavailable",
+                    json!({
+                        "backend": provider.transport(), "reason": error.message,
+                    }),
+                );
+                unavailable.push(error.message);
+            }
+            Err(end) => return Err(finish_invocation(end, &streams, &mut trace)),
+        }
+    }
+    let Some((backend, events, send_events)) = chosen else {
+        let end = Failure::new(69, unavailable.join(". ")).into();
+        return Err(finish_invocation(end, &streams, &mut trace));
     };
     Ok(Supervisor {
         argv: invocation.argv,
@@ -247,7 +286,8 @@ fn startup_task<T: Send + 'static>(
     }
 }
 
-pub(crate) fn load_backend_settings(
+fn load_backend_settings(
+    provider: Provider,
     cwd: &Path,
     debug: bool,
     signals: &Signals,
@@ -255,8 +295,59 @@ pub(crate) fn load_backend_settings(
 ) -> Result<backend::Settings, End> {
     let cwd = cwd.to_path_buf();
     startup_task(signals, deadline, move || {
-        backend::Settings::load(&cwd, debug)
+        backend::Settings::load(provider, &cwd, debug)
     })
+}
+
+fn wait_for_codex(
+    backend: &mut Backend,
+    events: &Receiver<Event>,
+    signals: &Signals,
+    deadline: Option<Instant>,
+    trace: &mut Trace,
+) -> Result<(), End> {
+    loop {
+        check_startup(signals, deadline)?;
+        if let Some(error) = trace.take_error() {
+            return Err(Failure::host(format!("cannot write trace: {error}")).into());
+        }
+        match events.recv_timeout(TICK) {
+            Ok(Event::Backend(message)) => {
+                trace.backend_event(&message);
+                match backend.message(message)? {
+                    Update::Started(model) => {
+                        // Codex has accepted startup and we sent the first turn.
+                        trace.record("model", json!({"id": model}));
+                        return Ok(());
+                    }
+                    Update::Ignore => {}
+                    Update::Usage(usage) => trace.record("token_usage", usage),
+                    _ => return Err(Failure::host("unexpected Codex startup event").into()),
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => backend.reap()?,
+            _ => return Err(Failure::host("Codex startup disconnected").into()),
+        }
+    }
+}
+
+pub(crate) fn stop_backend(backend: &mut Backend, events: &Receiver<Event>, trace: &mut Trace) {
+    backend.shutdown();
+    let started = Instant::now();
+    while !backend.stopped() && started.elapsed() < SHUTDOWN_LIMIT {
+        let _ = backend.reap();
+        if started.elapsed() >= SHUTDOWN_GRACE {
+            backend.force_stop();
+        }
+        if let Ok(Event::Backend(message)) = events.recv_timeout(TICK) {
+            trace.backend_event(&message);
+        }
+    }
+    for event in events.try_iter().take(EVENT_CHANNEL_CAPACITY) {
+        if let Event::Backend(message) = event {
+            trace.backend_event(&message);
+        }
+    }
 }
 
 pub(crate) fn check_startup(signals: &Signals, deadline: Option<Instant>) -> Result<(), End> {

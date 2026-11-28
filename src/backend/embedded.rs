@@ -1,4 +1,4 @@
-use super::{Message, Settings};
+use super::{CodexSettings, Message};
 use crate::Failure;
 use crate::process::Event;
 use codex_app_server_client::legacy_core::config::{ConfigBuilder, ConfigOverrides};
@@ -31,7 +31,10 @@ pub(super) struct Transport {
 }
 
 impl Transport {
-    pub(super) fn start(settings: Settings, events: SyncSender<Event>) -> Result<Self, Failure> {
+    pub(super) fn start(
+        settings: CodexSettings,
+        events: SyncSender<Event>,
+    ) -> Result<Self, Failure> {
         let (outgoing, incoming) = mpsc::channel(CAPACITY);
         let (cancel, cancelled) = oneshot::channel();
         let worker = thread::Builder::new()
@@ -88,7 +91,7 @@ impl Transport {
 }
 
 fn run(
-    settings: Settings,
+    settings: CodexSettings,
     events: &SyncSender<Event>,
     incoming: mpsc::Receiver<Value>,
     cancelled: oneshot::Receiver<()>,
@@ -109,7 +112,7 @@ fn run(
     result
 }
 
-async fn start_client(settings: &Settings) -> Result<InProcessAppServerClient, Failure> {
+async fn start_client(settings: &CodexSettings) -> Result<InProcessAppServerClient, Failure> {
     let cli_overrides = settings.overrides();
     let codex_self_exe = std::env::current_exe()
         .map_err(|error| Failure::host(format!("cannot locate the beg executable: {error}")))?;
@@ -145,10 +148,13 @@ async fn start_client(settings: &Settings) -> Result<InProcessAppServerClient, F
         .build()
         .await
         .map_err(|error| {
-            Failure::host(format!(
-                "cannot load embedded Codex configuration ({})",
-                error.kind()
-            ))
+            Failure::new(
+                69,
+                format!(
+                    "cannot load embedded Codex configuration ({})",
+                    error.kind()
+                ),
+            )
         })?;
     let network_policy = EmbeddedNetworkPolicy::load(&loader_overrides).await;
     network_policy.activate(&mut config);
@@ -197,7 +203,7 @@ async fn start_client(settings: &Settings) -> Result<InProcessAppServerClient, F
 }
 
 async fn serve(
-    settings: &Settings,
+    settings: &CodexSettings,
     events: &SyncSender<Event>,
     mut incoming: mpsc::Receiver<Value>,
 ) -> Result<(), Failure> {

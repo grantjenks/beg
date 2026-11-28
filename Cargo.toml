@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99.1"
 description = "Run English scripts as Unix processes"
+license = "Apache-2.0"
+repository = "https://github.com/grantjenks/beg"
+readme = "README.md"
 
 [dependencies]
 base64 = "0.22"

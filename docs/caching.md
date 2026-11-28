@@ -1,13 +1,13 @@
 # Caching
 
-Once Codex has written a word counter for `topwords`, why write it again?
+Once a model has written a word counter for `topwords`, why write it again?
 `beg` can reuse the counter on new text and replay the previous result
 when the inputs match.
 
 ## Preparing a filter
 
 For a script that can compute its result from arguments, stdin, and the
-environment, `beg` asks Codex for a deterministic JavaScript program.
+environment, `beg` asks the backend for a deterministic JavaScript program.
 This preparation uses the English description. It happens before the
 program reads any input. A filter can read through EOF (`eof`) or run
 without reading stdin (`unused`). `topwords` is an example of the former.
@@ -17,7 +17,7 @@ A compatible embedded program or a program in the per-user cache can
 skip preparation. The matching `codex-code-mode-host` executes the
 prepared program locally. If preparation is declined, `beg` records that
 decision. On the next run, a `cached_decline` in the trace means `beg`
-skipped preparation and went straight to a live Codex run. Scripts that
+skipped preparation and went straight to a live run. Scripts that
 use files, network requests, interactive I/O, or signal handlers usually
 take this path. A missing code-mode host also sends ordinary runs through
 the live interpreter. [Installing the code-mode host][install]
@@ -73,6 +73,10 @@ contain program output.
 Ordinary runs use the per-user cache, including for scripts in read-only
 checkouts.
 
+Codex and Claude Code have their own preparation entries, including
+decisions to run a script live. Both can run a compatible embedded program
+through the same local JavaScript host.
+
 ## Embedding a prepared program
 
 `--embed` stores a prepared program with the English source. Try it on a
@@ -104,6 +108,7 @@ single YAML mapping.
 | `program.stdin` | `eof` or `unused`. |
 | `program.code` | Prepared JavaScript source. |
 | `build.model` | Model identifier, when recorded. |
+| `build.backend` | Backend that prepared the filter, when recorded. Older entries default to Codex. |
 
 Editing the description invalidates the embedded program. Replayed
 results stay in the per-user cache.

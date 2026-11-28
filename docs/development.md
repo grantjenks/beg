@@ -18,6 +18,7 @@ events from its trace. [Tracing][tracing]
 git clone https://github.com/grantjenks/beg.git
 cd beg
 cargo build --locked
+./tools/install-code-mode-host.sh target/debug
 ```
 
 See the [Tutorial][installation] for build prerequisites and the
@@ -37,7 +38,8 @@ pipes. The script's stdin, stdout, and stderr are real Unix descriptors.
 These tests exercise binary data, short reads, argv, signals, child
 cleanup, and deadlines without paid model calls.
 
-With `codex-code-mode-host` beside the built `beg`, include the tests
+With local Unix sockets available and `codex-code-mode-host` beside the
+built `beg`, include the Claude Code protocol fixtures and the tests
 that prepare and reuse a filter, replay a CGI response, and run an
 embedded program from a read-only copy.
 
@@ -61,6 +63,56 @@ token usage, and bytes sent to the model separately from correctness.
 Repeat the runs with the model and settings recorded so the results
 can be compared.
 
+## GitHub Actions
+
+GitHub Actions tests the release build on Linux and macOS, on Arm and
+x86-64. The CI run has an archive for each system. Each archive is
+extracted and used to run a script with an embedded program. The tests
+use fixtures and need no model accounts. [CI workflow][ci]
+
+## Live Tests
+
+There is also a test that pipes a line through each backend and checks
+the bytes that come back. To run it, create a separate OpenAI API
+project and Claude API workspace for CI.
+
+For OpenAI, create a service account key in the project. Set the key
+to Restricted and allow Responses writes and Models reads. In the
+project's limits, allow `gpt-5.4-mini`, set low rate limits, and turn
+on **Enforce a hard limit** for the monthly spend limit. Allow for a
+small delay in enforcement. [OpenAI projects][openai-projects] ·
+[OpenAI spend limits][openai-spend]
+
+For Claude, create an API key in the workspace and set its monthly
+spend and rate limits. The test uses `claude-haiku-5-5`.
+[Claude API limits][claude-limits]
+
+Add the keys as secrets in the GitHub environment named `live-ci`.
+Set the environment's deployment branches to `main`. The GitHub CLI
+prompts for each value.
+
+```sh
+gh secret set BEG_CI_OPENAI_API_KEY --env live-ci
+gh secret set BEG_CI_ANTHROPIC_API_KEY --env live-ci
+```
+
+In GitHub Actions, open **CI**, choose **Run workflow** on `main`, and
+select the live tests. Each step receives the key for its own backend.
+
+## Releasing
+
+Push a version tag that matches the version in `Cargo.toml`.
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+After the tests pass, GitHub Actions creates a release with the
+archives and `SHA256SUMS`. The archives contain `beg`, the matching
+`codex-code-mode-host`, the Apache-2.0 license, and the Codex notices.
+[GitHub Releases][releases]
+
 ## Contributing
 
 1. Search the issue tracker or open an issue to discuss the change.
@@ -70,11 +122,15 @@ can be compared.
 
 ## Open questions
 
-Packaging and the project license are open. A Windows port would
-need to account for its process handles and signal semantics.
-Full terminal job control and other agent backends are areas for
-later work.
+A Windows port would need to account for its process handles and
+signal semantics.
+Full terminal job control is an area for later work.
 
 [issues]: https://github.com/grantjenks/beg/issues
 [tracing]: tracing.md
 [installation]: tutorial.md#installation
+[ci]: https://github.com/grantjenks/beg/actions/workflows/ci.yml
+[releases]: https://github.com/grantjenks/beg/releases
+[openai-projects]: https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform
+[openai-spend]: https://developers.openai.com/api/docs/guides/spend-limits
+[claude-limits]: https://platform.claude.com/docs/en/api/rate-limits

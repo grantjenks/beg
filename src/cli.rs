@@ -1,4 +1,5 @@
 use crate::Failure;
+use crate::backend::Provider;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
@@ -11,15 +12,16 @@ Run English scripts as Unix processes.
 Usage: beg [OPTIONS] SCRIPT [ARG...]
 
 Options:
-  --model MODEL_ID      Select a Codex model
+  --model MODEL_ID      Select a model for the backend
   --timeout DURATION    Set an invocation deadline (e.g. 60s)
   --trace FILE          Append execution events to a JSON Lines file
-  --debug               Include all Codex events in the trace
+  --debug               Include all backend events in the trace
   --embed               Store a prepared filter in SCRIPT without running it
   --help                Show this help
   --version             Show the version
 
 Use -- to end interpreter options. Arguments after SCRIPT go to the script.
+Set BEG_BACKEND to auto (default), codex, or claude.
 When running a script directly, use BEG_DEBUG=1 and BEG_TRACE=FILE.
 Set BEG_OPEN_TRACE=1 to open the trace viewer after the script finishes.
 ";
@@ -33,6 +35,7 @@ pub struct Invocation {
     pub launch: Vec<OsString>,
     pub argv: Vec<OsString>,
     pub model: Option<String>,
+    pub providers: &'static [Provider],
     pub timeout: Option<Duration>,
     pub trace: Option<PathBuf>,
     pub debug: bool,
@@ -161,6 +164,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action, Failure
         launch,
         argv,
         model,
+        providers: Provider::preference()?,
         timeout,
         trace,
         debug,

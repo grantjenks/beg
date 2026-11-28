@@ -7,9 +7,9 @@ usage available to `beg`.
 
 ## Recording a trace
 
-Set `--trace` before the script path. `--debug` includes Codex
-app-server events, including messages, raw response items, commands,
-and tool calls and results.
+Set `--trace` before the script path. The trace records backend selection
+and any fallback. `--debug` includes Codex app-server or Claude Code
+stream events, including messages, commands, and tool calls and results.
 
 ```sh
 printf 'Pear pear apple. APPLE pear!\n' |
@@ -45,8 +45,8 @@ from disk.
 
 ## Reading the viewer
 
-**Steps** groups execution into JavaScript calls, shell commands, and
-cache operations. Open a step to see the code and the tools it called.
+**Steps** groups execution into JavaScript calls, shell commands, Claude
+tool calls, and cache operations. Open a step to see the recorded work.
 Tool details show decoded arguments and returned data when the trace
 contains them.
 

@@ -50,6 +50,7 @@ impl TestRun {
             .env("XDG_CACHE_HOME", self.root.path().join("cache"))
             .env("BEG_CODEX", self.root.path().join("codex-fixture"))
             .env("BEG_CODEX_HOME", self.root.path())
+            .env_remove("BEG_BACKEND")
             .env_remove("BEG_DEBUG")
             .env_remove("BEG_TRACE")
             .env_remove("BEG_OPEN_TRACE")
@@ -153,6 +154,234 @@ async function run(argv, io) {
   return 0;
 }
 "#;
+
+fn claude_command(run: &TestRun, backend: &str) -> Command {
+    let fixture = run.root.path().join("claude");
+    let test_binary = env::current_exe().unwrap();
+    let test_binary = test_binary.to_str().unwrap().replace('\'', "'\\''");
+    fs::write(
+        &fixture,
+        format!(
+            r#"#!/bin/sh
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --mcp-config) shift; export BEG_CLAUDE_FIXTURE_CONFIG="$1" ;;
+        --strict-mcp-config) export BEG_CLAUDE_FIXTURE_PREPARE=1 ;;
+    esac
+    shift
+done
+BEG_TEST_CLAUDE=1 exec '{test_binary}' --exact fixture_claude --ignored --nocapture 3>&1 > claude-fixture.log 2>&1
+"#
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(fixture, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut command = run.command();
+    command
+        .env("BEG_BACKEND", backend)
+        .env("PATH", run.root.path())
+        .env_remove("BEG_CODEX");
+    command
+}
+
+#[test]
+#[ignore = "requires local Unix sockets"]
+fn claude_streams_script_bytes_and_returns_the_script_status() {
+    let run = TestRun::new("Copy bytes and exit 7.");
+    let data = b"hello\0\xff\n";
+    let trace = run.root.path().join("trace.log");
+    let output = run_input(
+        claude_command(&run, "claude")
+            .env("BEG_TRACE", &trace)
+            .env("BEG_DEBUG", "1")
+            .arg("two words"),
+        data,
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(7),
+        "{output:?}\n{:?}",
+        fs::read_to_string(run.root.path().join("claude-fixture.log"))
+    );
+    assert_eq!(output.stdout, data);
+    assert_eq!(output.stderr, b"two words");
+    wait_for_trace(&trace, r#""event":"claude_event""#);
+}
+
+#[test]
+#[ignore = "requires local Unix sockets"]
+fn automatic_backend_uses_claude_when_codex_needs_authentication() {
+    let run = TestRun::new("Copy bytes and exit 7.");
+    let trace = run.root.path().join("trace.log");
+    let output = run_input(
+        claude_command(&run, "auto")
+            .env("BEG_TRACE", &trace)
+            .arg("fallback"),
+        b"input\n",
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(7),
+        "{output:?}\n{:?}",
+        fs::read_to_string(run.root.path().join("claude-fixture.log"))
+    );
+    assert_eq!(output.stdout, b"input\n");
+    assert_eq!(output.stderr, b"fallback");
+    wait_for_trace(&trace, r#""event":"backend_unavailable""#);
+    wait_for_trace(&trace, r#""detail":{"backend":"claude-cli"}"#);
+}
+
+#[test]
+#[ignore = "requires local Unix sockets"]
+fn automatic_backend_uses_claude_when_codex_config_cannot_load() {
+    let run = TestRun::new("Copy bytes and exit 7.");
+    fs::write(run.root.path().join("config.toml"), "[invalid\n").unwrap();
+    let trace = run.root.path().join("trace.log");
+    let output = run_input(
+        claude_command(&run, "auto")
+            .env("BEG_TRACE", &trace)
+            .arg("fallback"),
+        b"input\n",
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(7),
+        "{output:?}\n{:?}",
+        fs::read_to_string(run.root.path().join("claude-fixture.log"))
+    );
+    assert_eq!(output.stdout, b"input\n");
+    assert_eq!(output.stderr, b"fallback");
+    wait_for_trace(&trace, "cannot load embedded Codex configuration");
+    wait_for_trace(&trace, r#""detail":{"backend":"claude-cli"}"#);
+}
+
+#[test]
+#[ignore = "requires local Unix sockets and the matching codex-code-mode-host beside beg"]
+fn automatic_backend_replays_a_claude_filter_before_starting_an_agent() {
+    let run = TestRun::new(FILTER_SCRIPT);
+    let data = b"cached\0\xff";
+    let first = run_input(&mut claude_command(&run, "claude"), data);
+    assert_eq!(
+        first.status.code(),
+        Some(7),
+        "{first:?}\n{:?}",
+        fs::read_to_string(run.root.path().join("claude-fixture.log"))
+    );
+    assert_eq!(first.stdout, data);
+    assert_eq!(first.stderr, [0, 255]);
+
+    let trace = run.root.path().join("replay.log");
+    let replay = run_input(
+        run.command()
+            .env_remove("BEG_CODEX")
+            .env("BEG_BACKEND", "auto")
+            .env("BEG_CODEX_HOME", run.root.path().join("absent-home"))
+            .env("PATH", run.root.path().join("absent-path"))
+            .env("BEG_TRACE", &trace),
+        data,
+    );
+    assert_eq!(replay.status.code(), Some(7), "{replay:?}");
+    assert_eq!(replay.stdout, first.stdout);
+    assert_eq!(replay.stderr, first.stderr);
+    wait_for_trace(&trace, r#""action":"replayed_result""#);
+}
+
+#[test]
+#[ignore = "run as a Claude Code fixture by the integration tests"]
+fn fixture_claude() {
+    if env::var_os("BEG_TEST_CLAUDE").is_none() {
+        return;
+    }
+    let config: Value =
+        serde_json::from_str(&env::var("BEG_CLAUDE_FIXTURE_CONFIG").unwrap()).unwrap();
+    let server = &config["mcpServers"]["beg"];
+    let mut mcp = Command::new(server["command"].as_str().unwrap())
+        .args(
+            server["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|arg| arg.as_str().unwrap()),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = mcp.stdin.take().unwrap();
+    let mut replies = BufReader::new(mcp.stdout.take().unwrap());
+    let mut id = 0;
+    let mut request = |method: &str, params: Value| {
+        id += 1;
+        writeln!(
+            input,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+        )
+        .unwrap();
+        let mut line = String::new();
+        replies.read_line(&mut line).unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(message["id"], id);
+        message["result"].clone()
+    };
+    assert_eq!(
+        request("initialize", json!({"protocolVersion": "2025-06-18"}))["serverInfo"]["name"],
+        "beg"
+    );
+    let tools = request("tools/list", json!({}));
+    for tool in tools["tools"].as_array().unwrap() {
+        assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+        assert!(tool["inputSchema"]["properties"].is_object(), "{tool}");
+    }
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).unwrap();
+    let prompt: Value = serde_json::from_str(&line).unwrap();
+    let script = prompt["message"]["content"][0]["text"].as_str().unwrap();
+    let mut output = unsafe { File::from_raw_fd(3) };
+    writeln!(
+        output,
+        "{}",
+        json!({"type": "system", "subtype": "init", "model": "claude-fixture"})
+    )
+    .unwrap();
+
+    let mut call = |name: &str, arguments: Value| {
+        let result = request("tools/call", json!({"name": name, "arguments": arguments}));
+        assert_eq!(result["isError"], false, "{result}");
+        serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    if env::var_os("BEG_CLAUDE_FIXTURE_PREPARE").is_some() {
+        assert_eq!(tools["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(tools["tools"][0]["name"], "publish_filter");
+        if script.trim() == FILTER_SCRIPT {
+            call(
+                "publish_filter",
+                json!({"source": FILTER_CODE, "stdin": "eof"}),
+            );
+        } else {
+            writeln!(
+                output,
+                "{}",
+                json!({"type": "result", "subtype": "success", "is_error": false})
+            )
+            .unwrap();
+        }
+    } else {
+        let context = call("process_context", json!({}));
+        let data = call("stream_read", json!({"max_bytes": 16384}));
+        call(
+            "stream_write",
+            json!({"stream": "stdout", "base64": data["base64"]}),
+        );
+        call(
+            "stream_write",
+            json!({"stream": "stderr", "base64": context["argv"][1]["base64"]}),
+        );
+        call("process_exit", json!({"code": 7}));
+    }
+    drop(input);
+    mcp.wait().unwrap();
+}
 
 #[test]
 #[ignore = "requires the matching codex-code-mode-host beside beg"]

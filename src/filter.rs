@@ -1,6 +1,6 @@
 mod runner;
 
-use crate::backend::{Backend, Mode, Update};
+use crate::backend::{Backend, Mode, Provider, Settings, Update};
 use crate::cache::{Cache, MAX_CODE, ProgramEntry, Script, StdinMode, Storage};
 use crate::cli::Invocation;
 use crate::process::{self, Event};
@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::env;
 use std::fs::Metadata;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -21,10 +21,14 @@ use std::time::{Duration, Instant};
 pub struct Run<'a> {
     pub script: &'a Script,
     pub metadata: &'a Metadata,
-    pub cwd: &'a Path,
     pub invocation: &'a Invocation,
     pub signals: &'a Signals,
     pub deadline: Option<Instant>,
+}
+
+pub struct Local {
+    host: PathBuf,
+    cache: Option<Cache>,
 }
 
 #[derive(Clone, Copy)]
@@ -42,7 +46,7 @@ struct Publication {
 }
 
 impl Run<'_> {
-    pub fn attempt(&self, streams: &Streams, trace: &mut Trace) -> Result<Option<End>, End> {
+    pub fn open(&self, trace: &mut Trace) -> Result<Option<Local>, End> {
         let host = env::current_exe()
             .map(|exe| exe.with_file_name("codex-code-mode-host"))
             .map_err(|error| {
@@ -51,8 +55,11 @@ impl Run<'_> {
         if !host.is_file() {
             if self.invocation.embed {
                 trace.record("cache", json!({"action": "runner_unavailable"}));
+                return Err(
+                    Failure::host("install the matching codex-code-mode-host beside beg").into(),
+                );
             }
-            return self.fallback("install the matching codex-code-mode-host beside beg");
+            return Ok(None);
         }
         let cache = match Cache::open() {
             Ok(cache) => Some(cache),
@@ -64,55 +71,100 @@ impl Run<'_> {
                 None
             }
         };
+        Ok(Some(Local { host, cache }))
+    }
+
+    pub fn cached(
+        &self,
+        local: &Local,
+        streams: &Streams,
+        trace: &mut Trace,
+    ) -> Result<Option<End>, End> {
         let model = self.invocation.model.as_deref();
-        let entry = cache
-            .as_ref()
-            .and_then(|cache| cache.program(self.script, model));
-        let (local, declined) = match entry {
-            Some(ProgramEntry::Prepared(storage)) => (Some(storage), false),
-            Some(ProgramEntry::Declined) => (None, true),
-            None => (None, false),
-        };
-        for (storage, origin) in [
-            (self.script.embedded(model), Origin::Embedded),
-            (local, Origin::Cache),
-        ] {
-            if let Some(storage) = storage
-                && let Some(end) =
-                    self.execute(streams, trace, cache.as_ref(), &host, &storage, origin)?
-            {
-                return Ok(Some(end));
+        let cache = local.cache.as_ref();
+        if let Some(storage) = self.script.embedded(model)
+            && let Some(end) = self.execute(
+                streams,
+                trace,
+                cache,
+                &local.host,
+                &storage,
+                Origin::Embedded,
+            )?
+        {
+            return Ok(Some(end));
+        }
+        if let Some(cache) = cache {
+            for &provider in self.invocation.providers {
+                if let Some(ProgramEntry::Prepared(storage)) =
+                    cache.program(self.script, provider, model)
+                    && let Some(end) = self.execute(
+                        streams,
+                        trace,
+                        Some(cache),
+                        &local.host,
+                        &storage,
+                        Origin::Cache,
+                    )?
+                {
+                    return Ok(Some(end));
+                }
             }
         }
+        Ok(None)
+    }
+
+    pub fn attempt(
+        &self,
+        local: &Local,
+        settings: &Settings,
+        streams: &Streams,
+        trace: &mut Trace,
+    ) -> Result<Option<End>, End> {
+        let provider = settings.provider();
+        let cache = local.cache.as_ref();
+        let model = self.invocation.model.as_deref();
         if !self.invocation.embed {
-            if declined {
-                trace.record("cache", json!({"action": "cached_decline"}));
+            let Some(cache) = cache else {
                 return Ok(None);
-            }
-            if cache.is_none() {
+            };
+            if matches!(
+                cache.program(self.script, provider, model),
+                Some(ProgramEntry::Declined)
+            ) {
+                trace.record(
+                    "cache",
+                    json!({"action": "cached_decline", "backend": provider}),
+                );
                 return Ok(None);
             }
         }
-        let storage = match self.prepare(trace) {
+        let storage = match self.prepare(settings.clone(), trace) {
             Ok(Some(storage)) => storage,
             Ok(None) => {
-                trace.record("cache", json!({"action": "preparation_declined"}));
-                if let Some(cache) = &cache
-                    && let Err(error) = cache.put_declined(self.script, model)
+                trace.record(
+                    "cache",
+                    json!({"action": "preparation_declined", "backend": provider}),
+                );
+                if let Some(cache) = cache
+                    && let Err(error) = cache.put_declined(self.script, provider, model)
                 {
                     trace.record(
                         "cache",
                         json!({"action": "write_failed", "reason": error.to_string()}),
                     );
                 }
-                return self.fallback("Codex did not publish a reusable filter");
+                return self.fallback(&format!(
+                    "{} did not publish a reusable filter",
+                    provider.name()
+                ));
             }
             Err(End::Failed(error))
                 if error.code == 70 && !self.invocation.embed && trace.error().is_none() =>
             {
                 trace.record(
                     "cache",
-                    json!({"action": "preparation_failed", "reason": error.message}),
+                    json!({"action": "preparation_failed", "backend": provider, "reason": error.message}),
                 );
                 return Ok(None);
             }
@@ -121,8 +173,8 @@ impl Run<'_> {
         match self.execute(
             streams,
             trace,
-            cache.as_ref(),
-            &host,
+            cache,
+            &local.host,
             &storage,
             Origin::Prepared,
         )? {
@@ -229,6 +281,7 @@ impl Run<'_> {
                     Origin::Prepared => "prepared_program",
                 },
                 "model": storage.model(),
+                "backend": storage.provider(),
                 "stdin": storage.stdin(),
             }),
         );
@@ -302,14 +355,12 @@ impl Run<'_> {
         }
     }
 
-    fn prepare(&self, trace: &mut Trace) -> Result<Option<Storage>, End> {
-        let settings = process::load_backend_settings(
-            self.cwd,
-            self.invocation.debug,
-            self.signals,
-            self.deadline,
-        )?;
-        trace.record("cache", json!({"action": "preparing_program"}));
+    fn prepare(&self, settings: Settings, trace: &mut Trace) -> Result<Option<Storage>, End> {
+        let provider = settings.provider();
+        trace.record(
+            "cache",
+            json!({"action": "preparing_program", "backend": provider}),
+        );
         let (send, events) = mpsc::sync_channel(16);
         let mut backend = Backend::start(
             settings,
@@ -318,23 +369,8 @@ impl Run<'_> {
             Mode::PrepareFilter,
             send,
         )?;
-        let result = self.wait_for_program(&mut backend, &events, trace);
-        backend.shutdown();
-        let started = Instant::now();
-        while !backend.stopped() && started.elapsed() < process::SHUTDOWN_LIMIT {
-            let _ = backend.reap();
-            if started.elapsed() >= process::SHUTDOWN_GRACE {
-                backend.force_stop();
-            }
-            if let Ok(Event::Backend(message)) = events.recv_timeout(process::TICK) {
-                trace.backend_event(&message);
-            }
-        }
-        for event in events.try_iter().take(16) {
-            if let Event::Backend(message) = event {
-                trace.backend_event(&message);
-            }
-        }
+        let result = self.wait_for_program(&mut backend, &events, trace, provider);
+        process::stop_backend(&mut backend, &events, trace);
         result
     }
 
@@ -343,6 +379,7 @@ impl Run<'_> {
         backend: &mut Backend,
         events: &Receiver<Event>,
         trace: &mut Trace,
+        provider: Provider,
     ) -> Result<Option<Storage>, End> {
         let mut model = self.invocation.model.clone();
         loop {
@@ -362,7 +399,7 @@ impl Run<'_> {
                 Update::Usage(usage) => trace.record("token_usage", usage),
                 Update::Started(id) => {
                     trace.record("model", json!({"id": id}));
-                    model = id.as_str().map(str::to_owned).or(model);
+                    model = model.or_else(|| id.as_str().map(str::to_owned));
                 }
                 Update::Tool(call) => {
                     let publication = serde_json::from_value::<Publication>(call.arguments)
@@ -383,6 +420,7 @@ impl Run<'_> {
                             publication.source,
                             publication.stdin,
                             model,
+                            provider,
                         )));
                     }
                     backend.reply(
