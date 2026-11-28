@@ -1,0 +1,26 @@
+name: Set up Rust for beg
+description: Install the pinned toolchain and Linux build dependencies
+inputs:
+  cache:
+    description: Restore the development build cache
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Install Linux build and sandbox dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends bubblewrap libcap-dev pkg-config
+    - name: Install Rust
+      shell: bash
+      run: |
+        rustup toolchain install 1.99.1 --profile minimal --component rustfmt
+        rustup default 1.99.1
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      if: inputs.cache == 'true'
+      with:
+        shared-key: beg-debug
+        cache-on-failure: true
+        save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}

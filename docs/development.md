@@ -65,10 +65,10 @@ can be compared.
 
 ## GitHub Actions
 
-GitHub Actions tests the release build on Linux and macOS, on Arm and
-x86-64. The CI run has an archive for each system. Each archive is
-extracted and used to run a script with an embedded program. The tests
-use fixtures and need no model accounts. [CI workflow][ci]
+GitHub Actions runs the fixture tests on Linux x86-64 and Apple
+Silicon. It uses a development build and saves compiled Rust
+dependencies between runs. The first build fills the cache.
+[CI workflow][ci]
 
 ## Live Tests
 
@@ -101,6 +101,12 @@ select the live tests. Each step receives the key for its own backend.
 
 ## Releasing
 
+The Release workflow builds on Linux and macOS, on Arm and x86-64.
+It tests each optimized build, extracts its archive and runs an
+embedded script from the extracted copy. To build the archives
+without publishing a release, run the workflow from GitHub Actions.
+[Release workflow][release-workflow]
+
 Push a version tag that matches the version in `Cargo.toml`.
 
 ```sh
@@ -130,6 +136,7 @@ Full terminal job control is an area for later work.
 [tracing]: tracing.md
 [installation]: tutorial.md#installation
 [ci]: https://github.com/grantjenks/beg/actions/workflows/ci.yml
+[release-workflow]: https://github.com/grantjenks/beg/actions/workflows/release.yml
 [releases]: https://github.com/grantjenks/beg/releases
 [openai-projects]: https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform
 [openai-spend]: https://developers.openai.com/api/docs/guides/spend-limits
