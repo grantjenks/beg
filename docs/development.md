@@ -103,11 +103,15 @@ select the live tests. Each step receives the key for its own backend.
 
 The Release workflow builds on Linux and macOS, on Arm and x86-64.
 It tests each optimized build, extracts its archive and runs an
-embedded script from the extracted copy. To build the archives
-without publishing a release, run the workflow from GitHub Actions.
+embedded script from the extracted copy.
 [Release workflow][release-workflow]
 
-Push a version tag that matches the version in `Cargo.toml`.
+To publish a beta, run **Release** from `main` in GitHub Actions and
+enter the version tag in `beta_tag`. The workflow tags the tested
+commit and publishes a GitHub prerelease. Leave `beta_tag` blank to
+build the archives without publishing.
+
+For a regular release, push a version tag that matches `Cargo.toml`.
 
 ```sh
 git tag v0.1.0

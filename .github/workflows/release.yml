@@ -4,6 +4,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      beta_tag:
+        description: Version tag to publish as a beta (leave blank to build only)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -12,7 +17,7 @@ jobs:
   build:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 120 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -36,7 +41,7 @@ jobs:
         run: ./tools/install-code-mode-host.sh target/release
       - name: Test optimized build
         env:
-          CARGO_BUILD_JOBS: ${{ runner.os == 'Linux' && '4' || '2' }}
+          CARGO_BUILD_JOBS: ${{ matrix.runner == 'macos-15' && '2' || '4' }}
         run: cargo test --release --locked -- --include-ignored --test-threads=2
       - name: Package and smoke-test release archive
         env:
@@ -51,7 +56,9 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.beta_tag != '')
     needs: build
     runs-on: ubuntu-22.04
     permissions:
@@ -66,13 +73,33 @@ jobs:
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
+          BETA_TAG: ${{ inputs.beta_tag }}
         run: |
+          tag="${BETA_TAG:-$GITHUB_REF_NAME}"
+          case "$tag" in
+            v*) ;;
+            *) printf 'Expected a version tag starting with v, got %s\n' "$tag" >&2; exit 1 ;;
+          esac
           for archive in *.tar.gz; do
             case "$archive" in
-              "beg-${GITHUB_REF_NAME#v}-"*.tar.gz) ;;
-              *) printf 'Tag %s does not match %s\n' "$GITHUB_REF_NAME" "$archive" >&2; exit 1 ;;
+              "beg-${tag#v}-"*.tar.gz) ;;
+              *) printf 'Tag %s does not match %s\n' "$tag" "$archive" >&2; exit 1 ;;
             esac
           done
           sha256sum *.tar.gz > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --generate-notes *.tar.gz SHA256SUMS
+          set --
+          if [[ -n "$BETA_TAG" ]]; then
+            # A tag created by the workflow token does not start another build.
+            if ! gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent; then
+              existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')
+              if [[ "$existing" != "$GITHUB_SHA" ]]; then
+                printf 'Tag %s points to %s, expected %s\n' "$tag" "$existing" "$GITHUB_SHA" >&2
+                exit 1
+              fi
+            fi
+            set -- --prerelease --title "$tag beta" \
+              --notes "See the [installation instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/tutorial.md#github-releases)."
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes "$@" *.tar.gz SHA256SUMS
