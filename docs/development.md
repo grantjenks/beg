@@ -123,6 +123,20 @@ archives and `SHA256SUMS`. The archives contain `beg`, the matching
 `codex-code-mode-host`, the Apache-2.0 license, and the Codex notices.
 [GitHub Releases][releases]
 
+### Crates.io
+
+The crates.io package uses the archives from a GitHub release. Set the
+version in `tools/crates-io/Cargo.toml.in` and copy the four digests
+from the release's `SHA256SUMS` into the launcher. If the manifest
+changed, run `cargo check` on the staged package and copy its
+`Cargo.lock` back to `tools/crates-io`.
+
+```sh
+package=$(./tools/stage-crate.sh)
+cargo package --locked --manifest-path "$package/Cargo.toml"
+cargo publish --locked --manifest-path "$package/Cargo.toml"
+```
+
 ## Contributing
 
 1. Search the issue tracker or open an issue to discuss the change.

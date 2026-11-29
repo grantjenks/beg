@@ -36,7 +36,13 @@ jobs:
         with:
           cache: 'true'
       - name: Check formatting
-        run: cargo fmt --all --check
+        run: |
+          cargo fmt --all --check
+          rustfmt --edition 2024 --check tools/crates-io/src/main.rs
+      - name: Verify crates.io package
+        run: |
+          package=$(./tools/stage-crate.sh)
+          cargo package --locked --manifest-path "$package/Cargo.toml"
       - name: Install matching code-mode host
         run: ./tools/install-code-mode-host.sh target/debug
       - name: Test development build
