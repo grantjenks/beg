@@ -66,16 +66,16 @@ the counts, and check `$?` from the shell.
 
 ## Quickstart
 
-`beg` runs on 64-bit Linux and macOS. Download the archive for your
-system from [GitHub Releases][releases]. Extract it and run these
-commands from the extracted directory.
+`beg` runs on macOS and glibc-based Linux, on Arm64 and x86-64.
+Install it from [crates.io][crate] with Rust 1.89 or newer.
 
 ```sh
-mkdir -p "$HOME/.local/bin"
-install -m 755 beg codex-code-mode-host "$HOME/.local/bin/"
-export PATH="$HOME/.local/bin:$PATH"
+cargo install beg
 beg --version
 ```
+
+The first run fetches the two executables for your system. You can
+also install them from [GitHub Releases][releases].
 
 Sign in to Codex or Claude Code and try [topwords] with a different limit
 or pipe in a file. See the [Tutorial] for sign-in and building from source.
@@ -104,6 +104,7 @@ The [Examples] guide has more scripts to try.
 [mcilroy]: https://homepages.cwi.nl/~storm/teaching/reader/BentleyEtAl86.pdf#page=10
 [topwords]: examples/topwords
 [license]: LICENSE
+[crate]: https://crates.io/crates/beg
 [releases]: https://github.com/grantjenks/beg/releases
 [Documentation]: docs/README.md
 [Tutorial]: docs/tutorial.md

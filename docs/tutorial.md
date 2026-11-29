@@ -2,6 +2,20 @@
 
 ## Installation
 
+### Cargo
+
+Install `beg` with Rust 1.89 or newer.
+
+```sh
+cargo install beg
+beg --version
+```
+
+The first run uses `curl` and `tar` to download and unpack the release
+archive for your system. The launcher checks its SHA-256 digest and
+caches `beg` and `codex-code-mode-host` together. Later runs use the
+cached executables.
+
 ### GitHub Releases
 
 Each archive has two executables, `beg` and `codex-code-mode-host`.
