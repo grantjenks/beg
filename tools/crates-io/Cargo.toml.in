@@ -7,7 +7,7 @@ description = "Run English scripts as Unix processes"
 license = "Apache-2.0"
 repository = "https://github.com/grantjenks/beg"
 readme = "README.md"
-include = ["Cargo.lock", "LICENSE", "README.md", "src/main.rs"]
+include = ["Cargo.lock", "LICENSE", "README.md", "SHA256SUMS", "src/main.rs"]
 
 [dependencies]
 dirs = "6"

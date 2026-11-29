@@ -23,7 +23,7 @@ fn main() -> ExitCode {
 }
 
 fn release_binary() -> io::Result<PathBuf> {
-    let (target, checksum) = release_asset()?;
+    let target = release_target()?;
     let cache = env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -46,9 +46,10 @@ fn release_binary() -> io::Result<PathBuf> {
             .open(releases.join(format!("{name}.lock")))?;
         lock.lock()?;
         if !installed(&bundle) {
-            let url = format!(
-                "https://github.com/grantjenks/beg/releases/download/v{version}/{name}.tar.gz"
-            );
+            let asset = format!("{name}.tar.gz");
+            let checksum = archive_checksum(&asset)?;
+            let url =
+                format!("https://github.com/grantjenks/beg/releases/download/v{version}/{asset}");
             install_release(&releases, &bundle, &name, &url, checksum)?;
         }
     }
@@ -147,28 +148,26 @@ fn private_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn release_asset() -> io::Result<(&'static str, &'static str)> {
-    // These digests come from the published release's SHA256SUMS.
+fn release_target() -> io::Result<&'static str> {
     match (env::consts::OS, env::consts::ARCH) {
-        ("macos", "aarch64") => Ok((
-            "aarch64-apple-darwin",
-            "88c3eb76dbd5f50bc42304373f953be8b420ae286c6fa9cb17eb9c894cbf8839",
-        )),
-        ("macos", "x86_64") => Ok((
-            "x86_64-apple-darwin",
-            "72873e9f80926d61f4d3d38c31dd55a841f5044e04aa73908de68b509e8dfdf4",
-        )),
-        ("linux", "aarch64") if cfg!(target_env = "gnu") => Ok((
-            "aarch64-unknown-linux-gnu",
-            "ba4f2378c6458190457311a3457f212d8299fde2e58c0106981ddcac1b3dc78b",
-        )),
-        ("linux", "x86_64") if cfg!(target_env = "gnu") => Ok((
-            "x86_64-unknown-linux-gnu",
-            "ba028b077b7d307c4b1975718f284e4262e619da5e264e59785347939de9b985",
-        )),
+        ("macos", "aarch64") => Ok("aarch64-apple-darwin"),
+        ("macos", "x86_64") => Ok("x86_64-apple-darwin"),
+        ("linux", "aarch64") if cfg!(target_env = "gnu") => Ok("aarch64-unknown-linux-gnu"),
+        ("linux", "x86_64") if cfg!(target_env = "gnu") => Ok("x86_64-unknown-linux-gnu"),
         (os, arch) => Err(io::Error::new(
             io::ErrorKind::Unsupported,
             format!("no release archive for this {os} {arch} target"),
         )),
     }
+}
+
+fn archive_checksum(asset: &str) -> io::Result<&'static str> {
+    include_str!("../SHA256SUMS")
+        .lines()
+        .find_map(|line| {
+            let mut fields = line.split_ascii_whitespace();
+            let checksum = fields.next()?;
+            (fields.next()? == asset).then_some(checksum)
+        })
+        .ok_or_else(|| io::Error::other(format!("missing checksum for {asset}")))
 }

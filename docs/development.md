@@ -109,7 +109,8 @@ embedded script from the extracted copy.
 To publish a beta, run **Release** from `main` in GitHub Actions and
 enter the version tag in `beta_tag`. The workflow tags the tested
 commit and publishes a GitHub prerelease. Leave `beta_tag` blank to
-build the archives without publishing.
+build the archives without publishing. Leave `crate_tag` blank for
+either of these runs.
 
 For a regular release, push a version tag that matches `Cargo.toml`.
 
@@ -125,17 +126,15 @@ archives and `SHA256SUMS`. The archives contain `beg`, the matching
 
 ### Crates.io
 
-The crates.io package uses the archives from a GitHub release. Set the
-version in `tools/crates-io/Cargo.toml.in` and copy the four digests
-from the release's `SHA256SUMS` into the launcher. If the manifest
-changed, run `cargo check` on the staged package and copy its
-`Cargo.lock` back to `tools/crates-io`.
+After publishing the GitHub release, the same workflow stages the
+crate with the tag's version and the release's `SHA256SUMS`. The
+`crates-io` environment uses Trusted Publishing to get a short-lived
+credential for the upload.
 
-```sh
-package=$(./tools/stage-crate.sh)
-cargo package --locked --manifest-path "$package/Cargo.toml"
-cargo publish --locked --manifest-path "$package/Cargo.toml"
-```
+To retry crates.io after a GitHub release is available, run **Release**
+on `main` with the existing version tag in `crate_tag`. This uses the
+published archives. If that version is already on crates.io, the run
+verifies the package and the publishing credential.
 
 ## Contributing
 
