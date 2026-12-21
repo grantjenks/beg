@@ -19,4 +19,4 @@ Arm64 and x86-64.
 See the [Tutorial] for installation, sign-in, and your first script.
 
 [releases]: https://github.com/grantjenks/beg/releases
-[Tutorial]: https://github.com/grantjenks/beg/blob/main/docs/tutorial.md
+[Tutorial]: https://grantjenks.com/docs/beg/tutorial.html

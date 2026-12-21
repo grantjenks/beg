@@ -99,6 +99,18 @@ gh secret set BEG_CI_ANTHROPIC_API_KEY --env live-ci
 In GitHub Actions, open **CI**, choose **Run workflow** on `main`, and
 select the live tests. Each step receives the key for its own backend.
 
+## Building the documentation
+
+From the repository root, run:
+
+```sh
+uv run --python 3.13 --with sphinx==8.2.3 --with myst-parser==4.0.1 \
+  --with gjtheme==1.1.0 --exclude-newer-package gjtheme=2026-12-12T21:24:40Z \
+  sphinx-build -W -b html docs docs/_build/html
+```
+
+Open `docs/_build/html/index.html` to preview the guide.
+
 ## Releasing
 
 The Release workflow builds on Linux and macOS, on Arm and x86-64.
@@ -115,8 +127,8 @@ either of these runs.
 For a regular release, push a version tag that matches `Cargo.toml`.
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.1.1
+git push origin v0.1.1
 ```
 
 After the tests pass, GitHub Actions creates a release with the

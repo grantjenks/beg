@@ -16,3 +16,16 @@
 
 - [Implementation Details](implementation.md) — Embedded Codex, the Rust host, and process tools.
 - [Development and Support](development.md) — Build and test the prototype, report a bug, or contribute.
+
+```{toctree}
+:hidden:
+
+tutorial
+examples
+caching
+tracing
+cli
+process
+implementation
+development
+```

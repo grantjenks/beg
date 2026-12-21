@@ -99,6 +99,6 @@ When a downstream reader closes a pipe, `beg` uses Unix-style
 managed children. Full interactive job control and terminal emulation
 are future work.
 
-[findlines]: ../examples/findlines
+[findlines]: https://github.com/grantjenks/beg/blob/main/examples/findlines
 [tracing]: tracing.md
 [caching]: caching.md

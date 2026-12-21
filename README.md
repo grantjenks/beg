@@ -106,7 +106,7 @@ The [Examples] guide has more scripts to try.
 [license]: LICENSE
 [crate]: https://crates.io/crates/beg
 [releases]: https://github.com/grantjenks/beg/releases
-[Documentation]: docs/README.md
+[Documentation]: https://grantjenks.com/docs/beg/
 [Tutorial]: docs/tutorial.md
 [Examples]: docs/examples.md
 [Caching]: docs/caching.md

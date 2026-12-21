@@ -46,7 +46,7 @@ Start with a scratch directory for the sample inputs.
 sample="$(mktemp -d)"
 ```
 
-### [Refresh a JSON file from Wikipedia](../examples/refresh-parks)
+### [Refresh a JSON file from Wikipedia](https://github.com/grantjenks/beg/blob/main/examples/refresh-parks)
 
 Build a catalog of U.S. national parks and show what changed since the previous refresh.
 
@@ -55,7 +55,7 @@ BEG_EXEC=inherit ./examples/refresh-parks "$sample/parks.json"
 BEG_EXEC=inherit ./examples/refresh-parks "$sample/parks.json"
 ```
 
-### [Publish a Markdown tree under new names](../examples/publish-notes)
+### [Publish a Markdown tree under new names](https://github.com/grantjenks/beg/blob/main/examples/publish-notes)
 
 The copy turns `Field Notes` into `field-notes` and keeps the link to the renamed page working.
 
@@ -67,7 +67,7 @@ BEG_EXEC=inherit ./examples/publish-notes "$sample/notes" "$sample/site"
 cat "$sample/site/index.md"
 ```
 
-### [Merge two edited CSVs](../examples/merge-csv)
+### [Merge two edited CSVs](https://github.com/grantjenks/beg/blob/main/examples/merge-csv)
 
 Alice edits the title and Bob edits the note. The merged row keeps both changes.
 
@@ -78,7 +78,7 @@ printf 'id,title,note\n1,Walk,Acadia\n' > "$sample/bob.csv"
 BEG_EXEC=inherit ./examples/merge-csv "$sample/original.csv" "$sample/alice.csv" "$sample/bob.csv" id
 ```
 
-### [Follow a request across rotated logs](../examples/request-trace)
+### [Follow a request across rotated logs](https://github.com/grantjenks/beg/blob/main/examples/request-trace)
 
 Recover the request's start from the compressed log and its full error from the current log.
 
@@ -90,7 +90,7 @@ printf '2026-01-03T10:01:00Z request_id=req-123 failed\nError: missing file\n   
 BEG_EXEC=inherit ./examples/request-trace req-123 "$sample/logs"
 ```
 
-### [Check backups for missing content](../examples/backup-gaps)
+### [Check backups for missing content](https://github.com/grantjenks/beg/blob/main/examples/backup-gaps)
 
 The renamed copy covers `trail.jpg`. Both copies of the missing photo appear in one group, and the script exits 1.
 
@@ -103,7 +103,7 @@ cp "$sample/photos/camp.jpg" "$sample/photos/camp-copy.jpg"
 BEG_EXEC=inherit ./examples/backup-gaps "$sample/photos" "$sample/backup-a" "$sample/backup-b"
 ```
 
-### [Reconcile payouts and invoices](../examples/reconcile)
+### [Reconcile payouts and invoices](https://github.com/grantjenks/beg/blob/main/examples/reconcile)
 
 The payout names no invoice. Both invoices match its amount and date window, so the report leaves the match ambiguous.
 
@@ -113,7 +113,7 @@ printf 'invoice_id,date,amount\ni1,2026-01-01,25.00\ni2,2026-01-02,25.00\n' > "$
 BEG_EXEC=inherit ./examples/reconcile "$sample/payouts.csv" "$sample/invoices.csv"
 ```
 
-### [Summarize test failures and show how to rerun them](../examples/test-failures)
+### [Summarize test failures and show how to rerun them](https://github.com/grantjenks/beg/blob/main/examples/test-failures)
 
 Wrap a Cargo run or a Rust test binary. The test output streams as usual. Each failure gets a report and a command to rerun that test.
 
@@ -159,7 +159,7 @@ host. [toyvm][toyvm]
 
 [installation]: tutorial.md#installation
 [children]: process.md#environment-and-child-processes
-[topwords]: ../examples/topwords
-[findlines]: ../examples/findlines
-[cgi]: ../examples/cgi
-[toyvm]: ../examples/toyvm
+[topwords]: https://github.com/grantjenks/beg/blob/main/examples/topwords
+[findlines]: https://github.com/grantjenks/beg/blob/main/examples/findlines
+[cgi]: https://github.com/grantjenks/beg/blob/main/examples/cgi
+[toyvm]: https://github.com/grantjenks/beg/blob/main/examples/toyvm

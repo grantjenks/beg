@@ -20,12 +20,12 @@ cached executables.
 
 Each archive has two executables, `beg` and `codex-code-mode-host`.
 Install the two together in a directory on `PATH`. For example, on an
-Apple Silicon Mac, download `beg-0.1.0-aarch64-apple-darwin.tar.gz` from
+Apple Silicon Mac, download `beg-0.1.1-aarch64-apple-darwin.tar.gz` from
 [GitHub Releases][releases] and run the following commands.
 
 ```sh
-tar -xzf beg-0.1.0-aarch64-apple-darwin.tar.gz
-cd beg-0.1.0-aarch64-apple-darwin
+tar -xzf beg-0.1.1-aarch64-apple-darwin.tar.gz
+cd beg-0.1.1-aarch64-apple-darwin
 mkdir -p "$HOME/.local/bin"
 install -m 755 beg codex-code-mode-host "$HOME/.local/bin/"
 export PATH="$HOME/.local/bin:$PATH"
